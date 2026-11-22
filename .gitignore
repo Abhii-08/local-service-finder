@@ -1,2 +1,7 @@
 node_modules/
 _app/dist/
+_app/.data/
+server/db.json
+server/db.json.tmp
+.env
+.env.*

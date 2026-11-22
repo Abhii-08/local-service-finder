@@ -8,8 +8,8 @@
   <meta name="robots" content="noindex, nofollow">
   <title>Local Service Finder | Good help, close to home</title>
   <link rel="icon" href="/assets/mark.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/style.css?v=2">
-  <script type="module" src="/app.js?v=2"></script>
+  <link rel="stylesheet" href="/style.css?v=7">
+  <script type="module" src="/app.js?v=9"></script>
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -22,7 +22,7 @@
         <a class="brand" href="/" aria-label="Local Service Finder home"></a>
         <button class="icon-button menu-button" type="button" data-action="menu" aria-expanded="false" aria-controls="site-nav" aria-label="Open menu" data-icon="menu"></button>
         <nav id="site-nav" aria-label="Main navigation">
-          <a href="/#services">Services</a><a href="/#how">How it works</a><button class="nav-text" type="button" data-action="track">Track a request</button>
+          <a href="/#services">Services</a><a href="/#how">How it works</a><button class="nav-text" type="button" data-action="track">Track a request</button><button class="nav-text" type="button" data-action="become-provider">Become a provider</button><a class="account-link" id="customer-link" href="/login">Customer login</a>
         </nav>
         <div class="header-actions">
           <button class="location-button" type="button" data-action="location"><span data-icon="pin"></span><span id="header-location">Greater Noida, UP</span><span data-icon="chevron"></span></button>
@@ -57,7 +57,7 @@
       </section>
       <section id="directory" class="section directory">
         <div class="frame">
-          <div class="section-heading"><div><p class="eyebrow">SERVICE DIRECTORY</p><h2>Find a local provider</h2><p class="subtle">Compare sample profiles, starting prices and working hours.</p></div><button class="button outline" id="saved-filter" type="button" aria-pressed="false"><span data-icon="bookmark"></span> Saved providers <span id="saved-count" class="count-pill">0</span></button></div>
+          <div class="section-heading"><div><p class="eyebrow">SERVICE DIRECTORY</p><h2>Find a local provider</h2><p class="subtle">Compare provider profiles, starting prices and working hours.</p></div><button class="button outline" id="saved-filter" type="button" aria-pressed="false"><span data-icon="bookmark"></span> Saved providers <span id="saved-count" class="count-pill">0</span></button></div>
           <form id="filters" class="filters" aria-label="Filter providers">
             <label class="filter-search"><span class="visually-hidden">Search provider or service</span><span data-icon="search"></span><input name="query" type="search" placeholder="Search providers or services"></label>
             <label><span class="visually-hidden">Service category</span><select name="category"></select></label>
@@ -79,7 +79,7 @@
       </section>
     </main>
     <footer class="footer"><div class="frame footer-inner">
-      <div><a class="brand" href="/" aria-label="Local Service Finder home"></a><p>A private demo for Greater Noida. Provider listings and reviews are sample data.</p></div>
+      <div><a class="brand" href="/" aria-label="Local Service Finder home"></a><p>A local directory for Greater Noida. Sample listings and reviews are included.</p></div>
       <div class="footer-links"><button class="nav-text" type="button" data-action="track">Track a request</button><a href="/admin">Admin panel</a><span>Developed by Abhishek</span></div>
     </div></footer>
   </template>
@@ -91,8 +91,10 @@
         <nav aria-label="Admin navigation">
           <button data-section="overview"><span data-icon="layout"></span> Overview</button>
           <button data-section="requests"><span data-icon="clipboard"></span> Service requests</button>
-          <button data-section="providers"><span data-icon="users"></span> Providers</button>
+          <button data-section="providers"><span data-icon="tool"></span> Providers</button>
+          <button data-section="customers"><span data-icon="users"></span> Customers &amp; sign-ins</button>
         </nav>
+        <button type="button" class="back-site" data-action="admin-signout" hidden>Sign out of admin</button>
         <a class="back-site" href="/"><span data-icon="home"></span> Back to main site</a>
       </aside>
       <div class="admin-main">
@@ -100,6 +102,7 @@
           <button class="icon-button admin-menu" type="button" data-action="admin-menu" aria-label="Open admin menu" aria-controls="admin-nav" aria-expanded="false" data-icon="menu"></button>
           <a class="brand admin-mobile-brand" href="/" aria-label="Local Service Finder home"></a>
           <span class="admin-crumb">Local Service Finder <span>/</span> <strong id="admin-crumb">Overview</strong></span>
+          <button type="button" class="button outline admin-refresh" data-action="refresh-admin" aria-label="Refresh dashboard"><span data-icon="refresh"></span><span>Refresh</span></button>
           <span class="owner-label"><span class="owner-avatar">A</span><span><strong>Abhishek</strong><small>Site owner</small></span></span>
         </header>
         <main class="admin-content" id="main"><div id="admin-view" aria-live="polite"></div></main>

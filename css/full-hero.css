@@ -71,7 +71,7 @@
   .home-search-section .qchips {grid-column:1;}
 }
 @media(max-width:600px){
-  .hero.hero-full {min-height:min(900px,calc(100svh - 68px));}
+  .hero.hero-full {min-height: min(900px, calc(100svh - 68px));}
   .hero-full .hero-overlaid {width:min(100% - 2rem,650px);align-items:flex-end;}
   .hero-full .hero-photo img {object-position:70% center;}
   .hero-full .hero-veil {background:linear-gradient(180deg,rgba(239,244,237,.90) 0%,rgba(239,244,237,.9) 45%,rgba(239,244,237,.72) 72%,rgba(239,244,237,.35) 100%);}

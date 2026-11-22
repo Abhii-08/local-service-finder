@@ -11,7 +11,7 @@ import { validateEnquiry, cleanEnquiry } from '../js/validate.js';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DB = path.join(ROOT, 'server', 'db.json');
 const PORT = Number(process.env.PORT) || 3000;
-const ADMIN_KEY = (process.env.ADMIN_KEY || 'ABHI-112').trim(); // default admin password; set the ADMIN_KEY environment variable to use a different one. This file is never served to browsers.
+const ADMIN_KEY = (process.env.ADMIN_KEY || '').trim();
 const LOCAL_ORIGIN = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
 const ORIGINS = new Set(['http://localhost:5500', 'http://127.0.0.1:5500', ...(process.env.ALLOWED_ORIGINS || '').split(',').filter(Boolean)]);
 const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg' };

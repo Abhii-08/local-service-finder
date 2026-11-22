@@ -1,4 +1,5 @@
 exclude:
+  - _app/
   - admin.html
   - login.html
   - legacy-index.html

@@ -15,7 +15,7 @@ export function validateEnquiry(v, providers, now = new Date()) {
   if (!PHONE_RE.test(normalizePhone(v.phone))) e.phone = 'Enter a valid 10-digit Indian mobile number starting with 6–9.';
   if (!provider) e.providerId = 'Choose a provider from the list.';
   const desc = String(v.description ?? '').trim();
-  if (desc.length < 10 || desc.length > 500) e.description = 'Describe the work in 10–500 characters.';
+  if (desc && (desc.length < 10 || desc.length > 500)) e.description = 'If provided, describe the work in 10–500 characters.';
   const loc = String(v.locality ?? '').trim();
   if (loc.length < 3 || loc.length > 120) e.locality = 'Enter your locality or address (3–120 characters).';
   const when = new Date(v.when);
@@ -31,7 +31,7 @@ export const cleanEnquiry = (v) => ({
   providerId: String(v.providerId),
   name: String(v.name).trim().replace(/\s+/g, ' '),
   phone: normalizePhone(v.phone).slice(-10),
-  description: String(v.description).trim(),
+  description: String(v.description ?? '').trim(),
   locality: String(v.locality).trim(),
   when: new Date(v.when).toISOString(),
   consent: true,

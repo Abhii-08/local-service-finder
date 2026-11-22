@@ -273,11 +273,14 @@ label{color:#4a3c50}
   .hero h1{font-size:clamp(3.1rem,8.4vw,5rem)}
   .hero-gallery{height:420px}
   .gallery-mosaic{min-height:420px}
-  .sidebar{width:min(295px,85vw)}
+  .sidebar{width:min(295px,85vw);height:100dvh;overflow-y:auto;overscroll-behavior:contain}
   .adm-shell{grid-template-columns:1fr}
   .adm-shell.nav-open .sidebar{transform:none}
   .admin-welcome{grid-template-columns:minmax(0,1fr) 37%}
   .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:860px){
+  #site-nav.open{max-height:calc(100dvh - 68px);overflow:auto;overscroll-behavior:contain}
 }
 @media(max-width:700px){
   .wrap{width:min(100% - 2rem,1230px)}
@@ -313,7 +316,14 @@ label{color:#4a3c50}
   .kpi b{font-size:1.6rem}
   .tbl tr{background:#fff}
   .tbl td{color:#523e5c}
+  .tbl .row-acts{flex-wrap:wrap;justify-content:flex-end}
+  .tbl .ib{width:44px;height:44px}
+  input:not([type=checkbox],[type=radio]),select,textarea{font-size:1rem}
+  .adm-dialog{max-height:calc(100dvh - 24px);overflow:auto;overscroll-behavior:contain}
   .footer{color:#fff}
+}
+@media(max-width:420px){
+  .filters{grid-template-columns:minmax(0,1fr)}
 }
 @media(prefers-reduced-motion:reduce){
   .gallery-shot img,.dashboard-shortcuts button{transition:none!important;transform:none!important}

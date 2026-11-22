@@ -1,12 +1,132 @@
 import {CATEGORIES, LOCALITIES} from './data.js?v=2';
 import {inSlot, validateEnquiry} from './validate.js?v=2';
+import {mountBookingSlots, bookingPicker, bookingDetails, contactActions} from './booking.js';
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const esc = (value = '') => String(value).replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const fmt = value => new Intl.NumberFormat('en-IN', {style:'currency',currency:'INR',maximumFractionDigits:0}).format(value);
+const brandMarkup = '<img src="/assets/mark.svg" alt="" width="39" height="39"><span>Local Service <span>Finder</span></span>';
+let customer;
+let testPhone = '';
+let authMode = 'login';
+
+function visitProviderId() {
+  const id = new URLSearchParams(location.search).get('visit');
+  return /^p(?:\d+|-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/.test(id ?? '') ? id : '';
+}
+
+function visitPath(path, id) {
+  return id ? path + '?visit=' + encodeURIComponent(id) : path;
+}
+
+async function loadCustomer() {
+  try {
+    customer = (await api('/auth/customer/session')).account;
+  } catch (error) {
+    // The separate owner-hosted app uses its platform sign-in gate.
+    if (error.status !== 404) throw error;
+    customer = undefined;
+  }
+  const link = $('#customer-link');
+  if (link) {
+    link.hidden = customer === undefined;
+    if (customer) {
+      const name = customer.name.trim();
+      const letter = Array.from(name)[0]?.toLocaleUpperCase() ?? '';
+      link.innerHTML = `<span class="account-avatar" aria-hidden="true">${esc(letter)}</span><span class="account-name">${esc(name)}</span>`;
+      link.title = name;
+    } else {
+      link.textContent = 'Customer login';
+      link.removeAttribute('title');
+    }
+  }
+  return customer;
+}
+
+async function beginVisit(provider) {
+  const account = await loadCustomer();
+  if (account === null) {
+    location.assign(visitPath('/login',provider.id));
+    return;
+  }
+  requestForm(provider);
+}
+
+async function resumeVisit() {
+  const id = visitProviderId();
+  if (!id) return;
+  const provider = allProviders.find(item => item.id === id);
+  if (!provider) {
+    history.replaceState(null,'','/#directory');
+    browse();
+    toast('That provider is no longer available. Choose another provider.');
+    return;
+  }
+  setFilters(provider.category,provider.locality);
+  await beginVisit(provider);
+  if (dialog.open) {
+    history.replaceState(null,'','/#directory');
+    activeTrigger = $(`[data-action="profile"][data-id="${id}"]`);
+  }
+}
+
+function renderAuth(role, message = '') {
+  const admin = role === 'admin';
+  const registration = !admin && authMode === 'register';
+  const account = !admin && customer;
+  const booking = !admin && visitProviderId();
+  const customerIntro = booking
+    ? 'Sign in or create an account to return to your selected provider’s booking form.'
+    : 'Sign in to reuse your name and mobile number when requesting a visit.';
+  const title = admin ? 'Admin sign in' : account ? 'My account' : registration ? 'Create an account' : 'Customer sign in';
+  const app = $('#app');
+  document.title = title + ' | Local Service Finder';
+  app.innerHTML = `<main class="auth-page" id="main"><a class="brand" href="/" aria-label="Local Service Finder home">${brandMarkup}</a>
+    <section class="auth-panel" aria-labelledby="auth-title"><p class="eyebrow">${admin ? 'ADMIN PANEL' : 'CUSTOMER ACCOUNT'}</p><h1 id="auth-title">${title}</h1>
+    ${account ? `<p class="subtle">Signed in as <strong>${esc(account.name)}</strong>.</p><div class="auth-footer"><a class="button primary" href="/">Browse services</a><button class="button outline" id="auth-signout" type="button">Sign out</button></div>`
+      : `<p class="subtle">${admin ? 'Use the admin password from your local server terminal or the first-run password file.' : registration && !booking ? 'Use test details for your local account.' : customerIntro}</p>
+      <form class="stack" id="auth-form">
+      ${registration ? '<label>Full name<input name="name" autocomplete="name" required minlength="2" maxlength="60"></label>' : ''}
+      ${admin ? '' : '<label>Mobile number<input name="phone" type="tel" autocomplete="username" required maxlength="17"></label>'}
+      <label>Password<input name="password" type="password" autocomplete="${registration ? 'new-password' : 'current-password'}" required maxlength="128"${registration ? ' minlength="8"' : ''}></label>
+      <div><button class="button primary" type="submit">${registration ? 'Create account' : 'Sign in'}</button></div>
+      </form>`}
+    <p id="auth-error" class="inline-error" role="alert">${esc(message)}</p>
+    <div class="auth-footer"><a href="/">Back to website</a>${admin || account ? '' : `<button class="text-button" id="auth-switch" type="button">${registration ? 'Already registered? Sign in' : 'New here? Create an account'}</button>`}</div></section></main>`;
+  const error = $('#auth-error');
+  $('#auth-switch')?.addEventListener('click', () => {
+    authMode = registration ? 'login' : 'register';
+    renderAuth('customer');
+  });
+  $('#auth-signout')?.addEventListener('click', async event => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+      await api('/auth/customer/logout','POST',{});
+      customer = null;
+      authMode = 'login';
+      renderAuth('customer');
+    } catch (failure) { error.textContent = failure.message; }
+    finally { button.disabled = false; }
+  });
+  $('#auth-form')?.addEventListener('submit',async event => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const button = $('button[type=submit]',form);
+    const values = Object.fromEntries(new FormData(form));
+    button.disabled = true;
+    error.textContent = '';
+    try {
+      const action = registration ? 'register' : 'login';
+      await api('/auth/' + role + '/' + action,'POST',values);
+      location.replace(admin ? '/admin' : visitPath('/',booking));
+    } catch (failure) { error.textContent = failure.message; }
+    finally { button.disabled = false; }
+  });
+}
+
 const dateFmt = new Intl.DateTimeFormat('en-IN', {dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Kolkata'});
-const istInput = (date = new Date()) => new Date(date.getTime() + 19800000).toISOString().slice(0,16);
 const initials = name => name.split(' ').map(word => word[0]).slice(0,2).join('');
 const icons = {
   pin:'<path d="M20 10c0 5-8 11-8 11S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/>',
@@ -28,6 +148,8 @@ const icons = {
   clipboard:'<rect x="5" y="5" width="14" height="16" rx="2"/><path d="M9 3h6v4H9zM9 12h6m-6 4h6"/>',
   users:'<circle cx="9" cy="8" r="3"/><path d="M3 19v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2m2-14a3 3 0 0 1 0 6m4 8v-2a4 4 0 0 0-3-3.9"/>',
   home:'<path d="m3 10 9-7 9 7m-16-2v12h14V8m-9 12v-6h4v6"/>',
+  refresh:'<path d="M20 11a8 8 0 1 0-2 6m2-11v5h-5"/>',
+  plus:'<path d="M5 12h14m-7-7v14"/>',
   check:'<path d="m5 12 4 4L19 6"/>',
   copy:'<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
 };
@@ -89,6 +211,7 @@ async function api(path, method = 'GET', body = undefined) {
   if (!response.ok || !data) {
     const error = new Error(data?.error || 'The site could not complete that action. Try again.');
     error.fields = data?.fields || {};
+    error.status = response.status;
     throw error;
   }
   return data;
@@ -123,7 +246,7 @@ function setNav(open, admin = false) {
   if (!button || !target) return;
   target.classList.toggle('nav-open',open);
   button.setAttribute('aria-expanded',String(open));
-  button.setAttribute('aria-label',open ? 'Close menu' : 'Open menu');
+  button.setAttribute('aria-label',`${open ? 'Close' : 'Open'} ${admin ? 'admin ' : ''}menu`);
 }
 
 function writeLocation() {
@@ -161,7 +284,7 @@ function providerCard(provider, now) {
     <div class="provider-top"><span class="avatar ${provider.category}" aria-hidden="true">${esc(initials(provider.name))}</span><div class="name-block"><h3>${esc(provider.name)}</h3><small>${categoryNames[provider.category]}</small></div>
     <button type="button" class="icon-button" data-action="save" data-id="${provider.id}" aria-pressed="${pressed}" aria-label="Save ${esc(provider.name)}">${icon('bookmark')}</button></div>
     <p class="provider-specialty">${esc(provider.title)}</p>
-    <div class="provider-meta"><span>${icon('star')} ${provider.rating.toFixed(1)} (${provider.reviews})</span><span>${icon('pin')} ${esc(provider.locality)}</span><span class="${open ? 'open' : ''}">${icon('clock')} ${open ? 'Open now' : 'Closed now'}</span></div>
+    <div class="provider-meta"><span>${icon('star')} ${provider.reviews ? provider.rating.toFixed(1) + ' (' + provider.reviews + ')' : 'No reviews yet'}</span><span>${icon('pin')} ${esc(provider.locality)}</span><span class="${open ? 'open' : ''}">${icon('clock')} ${open ? 'Open now' : 'Closed now'}</span></div>
     <div class="provider-bottom"><span class="price">${fmt(provider.price)} <small>/ ${esc(provider.unit)}</small></span><button class="button outline" data-action="profile" data-id="${provider.id}">View profile</button></div>
   </article>`;
 }
@@ -197,6 +320,10 @@ async function loadDirectory() {
   try { allProviders = (await api('/providers')).providers; }
   catch { directoryFailed = true; }
   finally { directoryLoading = false; renderProviders(); }
+  if (!directoryFailed) {
+    try { await resumeVisit(); }
+    catch (error) { toast(error.message); }
+  }
 }
 
 function startHome() {
@@ -238,51 +365,49 @@ function openLocation() {
 
 function providerProfile(provider) {
   showDialog(provider.name,`<p class="dialog-lead">${categoryNames[provider.category]} · ${esc(provider.title)}</p>
-    <div class="detail-row"><span class="rating">${icon('star')} ${provider.rating.toFixed(1)} (${provider.reviews} sample reviews)</span><span>${icon('pin')} ${esc(provider.locality)}</span><span>${icon('clock')} ${provider.experience} years’ experience</span></div>
-    <p>${esc(provider.description)}</p><p class="subtle"><strong>Hours (IST)</strong> · ${esc(provider.availability)}<br><strong>Languages</strong> · ${esc(provider.languages.join(', '))}</p>
+    <div class="detail-row"><span class="rating">${icon('star')} ${provider.reviews ? provider.rating.toFixed(1) + ' (' + provider.reviews + ' sample reviews)' : 'No reviews yet'}</span><span>${icon('pin')} ${esc(provider.locality)}</span><span>${icon('clock')} ${provider.experience} years’ experience</span></div>
+    <p>${esc(provider.description)}</p><p class="subtle"><strong>Hours (IST)</strong> · ${esc(provider.availability)}${provider.languages.length ? `<br><strong>Languages</strong> · ${esc(provider.languages.join(', '))}` : ''}</p>
     <h3 class="detail-heading">Indicative starting prices</h3><ul class="detail-list">${provider.services.map(service => `<li>${esc(service.name)} <strong>${fmt(service.price)}</strong></li>`).join('')}</ul>
-    <div class="dialog-actions"><button class="button primary" data-action="request" data-id="${provider.id}">${icon('calendar')} Request a visit</button></div>`);
+    <div class="dialog-actions"><button class="button primary" data-action="request" data-id="${provider.id}">${icon('calendar')} Request a visit</button></div>
+    ${contactActions(provider,testPhone,esc)}`);
 }
 
-const inputError = name => `<small class="field-error" id="error-${name}" data-error-for="${name}"></small>`;
 function requestForm(provider) {
-  const now = new Date();
-  showDialog('Request a visit',`<p class="dialog-lead">Request a preferred time with ${esc(provider.name)}. Use test details. This demo saves your request to the admin queue.</p>
+  showDialog('Request a visit',`<p class="dialog-lead">Choose a preferred time with ${esc(provider.name)}. Use test details. Saving puts the request in your local admin queue.</p>
     <form id="request-form" class="stack" novalidate>
-      <div class="field-pair">
-        <label>Full name<input name="name" autocomplete="name" maxlength="60" required aria-describedby="error-name">${inputError('name')}</label>
-        <label>Mobile number<input name="phone" type="tel" autocomplete="tel" maxlength="17" required aria-describedby="error-phone">${inputError('phone')}</label>
-      </div>
-      <div class="field-pair">
-        <label>Locality or address<input name="locality" value="${esc(locality || provider.locality)}" maxlength="120" required aria-describedby="error-locality">${inputError('locality')}</label>
-        <label>Preferred date and time (IST)<input name="when" type="datetime-local" min="${istInput(now)}" max="${istInput(new Date(now.getTime() + 90 * 864e5))}" required aria-describedby="hours error-when"><small id="hours">${esc(provider.availability)}</small>${inputError('when')}</label>
-      </div>
-      <label>What needs to be done?<textarea name="description" rows="3" maxlength="500" placeholder="Briefly describe the work" required aria-describedby="error-description"></textarea>${inputError('description')}</label>
-      <div><label class="check"><input name="consent" type="checkbox" required aria-describedby="error-consent"> I agree to save these details for this demo request.</label>${inputError('consent')}</div>
+      ${bookingPicker}
+      ${bookingDetails({...customer,locality:locality || provider.locality},esc)}
       <p class="inline-error" id="request-error" role="alert"></p>
       <div><button class="button primary" type="submit">Submit request</button></div>
     </form>`);
   const form = $('#request-form');
   const mainError = $('#request-error');
+  const slotError = $('#error-when',form);
+  let selected = '';
+  mountBookingSlots(form,provider.slot,time => { selected = time; slotError.textContent = ''; });
   form.addEventListener('submit',async event => {
     event.preventDefault();
     const values = Object.fromEntries(new FormData(form));
     values.consent = form.elements.consent.checked;
     values.providerId = provider.id;
-    values.when = values.when ? values.when + ':00+05:30' : '';
+    values.when = selected;
+    slotError.textContent = '';
     for (const node of $$('[data-error-for]',form)) {
       node.textContent = '';
       form.elements[node.dataset.errorFor].removeAttribute('aria-invalid');
     }
     mainError.textContent = '';
     const showFields = fields => {
+      if (fields.when) slotError.textContent = fields.when;
+      if (fields.providerId) mainError.textContent = fields.providerId;
       for (const [key,message] of Object.entries(fields)) {
         const target = $('[data-error-for="'+key+'"]',form);
         if (!target) continue;
         target.textContent = message;
         form.elements[key].setAttribute('aria-invalid','true');
       }
-      $('[aria-invalid=true]',form)?.focus();
+      const invalid = $('[aria-invalid=true]',form) || (fields.when && $('[data-booking-times] button',form));
+      invalid?.focus();
     };
     const issues = validateEnquiry(values,allProviders);
     if (Object.keys(issues).length) { showFields(issues); return; }
@@ -296,8 +421,13 @@ function requestForm(provider) {
         return;
       }
       showDialog('Request saved',`<div class="confirmation"><strong id="new-ref">${esc(ref)}</strong><p>Keep this reference number to check the status of your request.</p></div>
-        <div class="dialog-actions"><button class="button primary" data-action="track" data-ref="${esc(ref)}">Track this request</button><button class="button outline" data-action="copy" data-ref="${esc(ref)}">${icon('copy')} Copy reference</button></div><p class="local-toast" role="status"></p>`);
+        <div class="dialog-actions"><button class="button primary" data-action="track" data-ref="${esc(ref)}">Track this request</button><button class="button outline" data-action="copy" data-ref="${esc(ref)}">${icon('copy')} Copy reference</button></div><p class="local-toast" role="status"></p>
+        ${contactActions(provider,testPhone,esc,{ref,time:dateFmt.format(new Date(selected)) + ' IST'})}`);
     } catch (error) {
+      if (error.status === 401) {
+        location.assign(visitPath('/login',provider.id));
+        return;
+      }
       mainError.textContent = error.message;
       showFields(error.fields || {});
     } finally {
@@ -341,18 +471,21 @@ function trackRequest(ref = '') {
 
 let section = 'overview';
 let adminData;
+let adminCustomers;
+let adminLoadVersion = 0;
 let adminFailure = false;
 let adminFilter = {query:'',status:''};
-const adminLabels = {overview:'Overview',requests:'Service requests',providers:'Providers'};
+let applicationsOpen = false;
+const adminLabels = {overview:'Overview',requests:'Service requests',providers:'Providers',customers:'Customers & sign-ins'};
 const adminProvider = id => adminData.providers.find(provider => provider.id === id);
 const dateCell = date => dateFmt.format(new Date(date)) + ' IST';
 
 function adminTable(requests) {
   if (!requests.length) return empty('No requests here','New service requests appear here after someone submits the form.');
-  return `<div class="table-wrap" tabindex="0" aria-label="Scrollable service requests"><table class="data-table">
-    <thead><tr><th scope="col">Customer</th><th scope="col">Provider</th><th scope="col">Preferred time</th><th scope="col">Status</th><th scope="col">Action</th></tr></thead>
-    <tbody>${requests.map(request => `<tr><td><strong>${esc(request.name)}</strong><small>${esc(request.locality)}</small></td><td>${esc(adminProvider(request.provider_id)?.name || 'Former provider')}</td>
-      <td>${dateCell(request.preferred_at)}</td><td>${statusBadge(request.status)}</td><td><button class="text-button" type="button" data-action="manage" data-ref="${esc(request.ref)}" aria-label="View request for ${esc(request.name)}">View request</button></td></tr>`).join('')}</tbody></table></div>`;
+  return `<div class="table-wrap" tabindex="0" role="region" aria-label="Service requests"><table role="table" class="data-table">
+    <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Customer</th><th role="columnheader" scope="col">Provider</th><th role="columnheader" scope="col">Preferred time</th><th role="columnheader" scope="col">Status</th><th role="columnheader" scope="col">Actions</th></tr></thead>
+    <tbody role="rowgroup">${requests.map(request => `<tr role="row"><td role="cell"><strong>${esc(request.name)}</strong><small>${esc(request.locality)}</small></td><td role="cell" data-label="Provider">${esc(adminProvider(request.provider_id)?.name || 'Former provider')}</td>
+      <td role="cell" data-label="Preferred time">${dateCell(request.preferred_at)}</td><td role="cell" data-label="Status">${statusBadge(request.status)}</td><td role="cell" class="table-actions"><button class="text-button" type="button" data-action="manage" data-ref="${esc(request.ref)}" aria-label="View request for ${esc(request.name)}">View request</button><button class="text-button danger-text" type="button" data-action="delete-request" data-ref="${esc(request.ref)}" aria-label="Delete request for ${esc(request.name)}">Delete</button></td></tr>`).join('')}</tbody></table></div>`;
 }
 
 function filterAdminRequests() {
@@ -360,6 +493,186 @@ function filterAdminRequests() {
   const subset = adminData.requests.filter(request => (!adminFilter.status || request.status === adminFilter.status)
     && [request.name,request.ref,request.locality,adminProvider(request.provider_id)?.name].some(value => value?.toLowerCase().includes(needle)));
   $('#request-results').innerHTML = subset.length ? adminTable(subset) : empty('No matching requests', 'New requests appear here. Clear the filters to see every request.');
+}
+
+const chartDay = new Intl.DateTimeFormat('en-IN',{weekday:'short',day:'numeric',month:'short',timeZone:'UTC'});
+
+function barChart(title, rows, detail = '') {
+  const max = Math.max(1,...rows.map(row => row.count));
+  return `<section class="panel dashboard-chart"><h2>${esc(title)}</h2>${detail ? `<p class="subtle">${esc(detail)}</p>` : ''}
+    <ul>${rows.map(({label,count}) => `<li><span>${esc(label)}</span><meter min="0" max="${max}" value="${count}" aria-hidden="true"></meter><strong>${count}</strong></li>`).join('')}</ul>
+  </section>`;
+}
+
+function customerSection() {
+  if (!adminCustomers) return `<div class="admin-title"><h1>Customers & sign-ins</h1></div>
+    ${empty('Customer activity unavailable','Open the full-stack local version and use Refresh to load customer activity.')}`;
+  const {users,feed,days,signedIn,today} = adminCustomers;
+  return `<div class="admin-title"><h1>Customers & sign-ins</h1><p class="subtle">${users.length} customer accounts · ${signedIn} currently signed in · ${today} signed in today (IST)</p></div>
+    <div class="dashboard-panels">
+      ${barChart('Sign-ins over 7 days',days.map(({day,events})=>({label:chartDay.format(new Date(day)),count:events})),'Successful logins and account creations (IST).')}
+      <section class="panel activity-panel"><h2>Latest sign-in activity</h2>
+        ${feed.length ? `<ul class="login-feed">${feed.map(item=>`<li><span><strong>${esc(item.name)}</strong><small>${item.kind === 'register' ? 'Created an account' : 'Signed in'}</small></span><time datetime="${esc(item.at)}">${dateCell(item.at)}</time></li>`).join('')}</ul>` : '<p class="subtle">Customer sign-ins will appear here.</p>'}
+      </section>
+    </div>
+    <section class="panel"><div class="panel-top"><h2 class="table-heading">Customer accounts</h2></div>
+    ${users.length ? `<div class="table-wrap" tabindex="0" role="region" aria-label="Customer accounts"><table role="table" class="data-table">
+      <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Customer</th><th role="columnheader" scope="col">Mobile number</th><th role="columnheader" scope="col">Last sign-in</th><th role="columnheader" scope="col">Session</th><th role="columnheader" scope="col">Action</th></tr></thead>
+      <tbody role="rowgroup">${users.map(user => `<tr role="row"><td role="cell"><strong>${esc(user.name)}</strong></td><td role="cell" data-label="Mobile number">${esc(user.phone)}</td><td role="cell" data-label="Last sign-in">${user.lastSignIn ? dateCell(user.lastSignIn) : '—'}</td>
+        <td role="cell" data-label="Session"><span class="status ${user.signedIn ? 'visible' : ''}">${user.signedIn ? 'Signed in' : 'Signed out'}</span></td>
+        <td role="cell" class="table-actions"><button type="button" class="text-button danger-text" data-action="delete-customer" data-id="${esc(user.phone)}" aria-label="Delete account for ${esc(user.name)}">Delete</button></td></tr>`).join('')}</tbody>
+    </table></div>` : '<p class="subtle">Customer accounts will appear after signup.</p>'}</section>`;
+}
+
+const hourOptions = (start,end) => Array.from({length:end-start+1},(_,index) => {
+  const hour = index + start;
+  return [hour,`${hour % 12 || 12}:00 ${hour === 24 || hour < 12 ? 'AM' : 'PM'}`];
+});
+
+function openProviderForm(application = false) {
+  const title = application ? 'Become a provider' : 'Add a provider';
+  const intro = application
+    ? 'Tell us about the services you offer. Your listing will be added after an admin accepts it.'
+    : 'New listings are visible in the directory immediately.';
+  showDialog(title,`<p class="dialog-lead">${intro}</p>
+    <form class="stack" id="provider-form">
+      <label>Provider name<input name="name" minlength="2" maxlength="60" required></label>
+      ${application ? `<label>Contact mobile number<input name="contact" type="tel" autocomplete="tel" maxlength="17" required><small>For admin review only.</small></label>` : ''}
+      <label>Service title<input name="title" minlength="2" maxlength="95" placeholder="For example, Home wiring and repairs" required></label>
+      <div class="field-pair">
+        <label>Service category<select name="category" required>${categoryOptions}</select></label>
+        <label>Locality<select name="locality" required>${localityOptions}</select></label>
+      </div>
+      <div class="provider-pricing">
+        <label>Starting price (₹)<input name="price" type="number" min="0" max="100000" step="1" required></label>
+        <label>Price per<select name="unit">${options([['visit','Visit'],['hour','Hour']])}</select></label>
+        <label>Years of experience<input name="experience" type="number" min="0" max="70" step="1" value="0" required></label>
+      </div>
+      <label>Working days<select name="days">${options([['monsat','Monday to Saturday'],['daily','Daily'],['weekdays','Monday to Friday'],['weekend','Saturday and Sunday']])}</select></label>
+      <div class="field-pair">
+        <label>Opens (IST)<select name="from">${options(hourOptions(0,23))}</select></label>
+        <label>Closes (IST)<select name="to">${options(hourOptions(1,24))}</select></label>
+      </div>
+      <label>About the provider (optional)<textarea name="description" rows="2" maxlength="500"></textarea></label>
+      <p class="inline-error" role="alert"></p>
+      <div><button class="button primary" type="submit">${application ? 'Submit application' : 'Add provider'}</button></div>
+    </form>`);
+  const form = $('#provider-form');
+  form.elements.from.value = '9';
+  form.elements.to.value = '18';
+  form.elements.category.options[0].textContent = 'Choose a category';
+  form.elements.locality.options[0].textContent = 'Choose a locality';
+  if (application) {
+    form.elements.name.value = customer?.name ?? '';
+    form.elements.contact.value = customer?.phone ?? '';
+    form.elements.locality.value = locality;
+  }
+  const error = $('.inline-error',form);
+  form.addEventListener('submit',async event => {
+    event.preventDefault();
+    const values = Object.fromEntries(new FormData(form));
+    const button = $('button[type=submit]',form);
+    button.disabled = true;
+    error.textContent = '';
+    try {
+      const path = application ? '/provider-applications' : '/admin/providers';
+      await api(path,'POST',values);
+      if (application) {
+        if (form.isConnected && dialog.open) {
+          showDialog('Application submitted',`<p class="dialog-lead">Your application is pending admin review. Once accepted, your services will appear in the directory.</p>
+            <div class="dialog-actions"><button class="button primary" type="button" data-action="close">Done</button></div>`);
+        } else toast('Provider application submitted.');
+      } else {
+        if (form.isConnected && dialog.open) dialog.close();
+        await loadAdmin();
+        toast('Provider added to the directory.');
+      }
+    } catch (failure) {
+      const [field,message] = Object.entries(failure.fields ?? {})[0] ?? [];
+      error.textContent = message ?? failure.message;
+      if (field) form.elements[field]?.focus();
+    } finally { button.disabled = false; }
+  });
+}
+
+function confirmDeletion(resource, id, {title,detail,label,success}) {
+  showDialog(title,`<p class="dialog-lead">${detail}</p><form class="stack" id="delete-form">
+    <p class="inline-error" role="alert"></p>
+    <div class="dialog-actions"><button type="button" class="button outline" data-action="close">Cancel</button>
+    <button type="submit" class="button danger">${label}</button></div></form>`);
+  const form = $('#delete-form');
+  form.addEventListener('submit',async event => {
+    event.preventDefault();
+    const button = $('button[type=submit]',form);
+    button.disabled = true;
+    try {
+      await api(`/admin/${resource}/${encodeURIComponent(id)}`,'DELETE');
+      if (form.isConnected && dialog.open) dialog.close();
+      await loadAdmin();
+      if (resource === 'providers' && section === 'providers' && !dialog.open) {
+        $('#admin-view [data-action="add-provider"]')?.focus({preventScroll:true});
+      }
+      toast(success);
+    } catch (error) { $('.inline-error',form).textContent = error.message; }
+    finally { button.disabled = false; }
+  });
+}
+
+function providerApplicationsSection() {
+  const {applications} = adminData;
+  return `<section class="panel provider-applications-panel" id="provider-applications-panel" aria-labelledby="provider-applications-heading"${applicationsOpen ? '' : ' hidden'}>
+    <div class="panel-top"><h2 class="table-heading" id="provider-applications-heading">Provider applications</h2><span class="status pending">${applications.length} pending</span></div>
+    ${applications.length ? `<div class="table-wrap" tabindex="0" role="region" aria-label="Provider applications"><table role="table" class="data-table">
+      <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Provider</th><th role="columnheader" scope="col">Locality</th><th role="columnheader" scope="col">Submitted</th><th role="columnheader" scope="col">Actions</th></tr></thead>
+      <tbody role="rowgroup">${applications.map(({id,provider,submittedAt}) => `<tr role="row">
+        <td role="cell"><strong>${esc(provider.name)}</strong><small>${categoryNames[provider.category]} · ${esc(provider.title)}</small></td>
+        <td role="cell" data-label="Locality">${esc(provider.locality)}</td><td role="cell" data-label="Submitted">${dateCell(submittedAt)}</td>
+        <td role="cell" class="table-actions"><button type="button" class="text-button" data-action="review-application" data-id="${esc(id)}" aria-label="Review application for ${esc(provider.name)}">Review</button>
+        <button type="button" class="text-button danger-text" data-action="delete-application" data-id="${esc(id)}" aria-label="Delete application for ${esc(provider.name)}">Delete</button></td>
+      </tr>`).join('')}</tbody></table></div>` : '<p class="subtle">New applications appear here after providers submit the form.</p>'}</section>`;
+}
+
+function reviewProviderApplication(id, deleting = false) {
+  const application = adminData.applications.find(item => item.id === id);
+  if (!application) return;
+  const {provider,contact,submittedAt} = application;
+  const entries = [
+    ['Category',categoryNames[provider.category]], ['Locality',provider.locality],
+    ['Starting price',fmt(provider.price) + ' / ' + provider.unit],
+    ['Experience',provider.experience + ' years'], ['Working hours (IST)',provider.availability],
+    ['Private contact',contact], ['Submitted',dateCell(submittedAt)],
+  ];
+  const title = deleting ? 'Delete provider application?' : 'Review ' + provider.name;
+  const content = deleting
+    ? `<p class="dialog-lead">This permanently deletes the pending application from ${esc(provider.name)}.</p>`
+    : `<p class="dialog-lead">${esc(provider.title)}</p><ul class="admin-details">${entries.map(([label,value]) => `<li><strong>${label}</strong>${esc(value)}</li>`).join('')}</ul>
+       <p class="dialog-lead">${esc(provider.description || 'No description provided.')}</p>`;
+  showDialog(title,`${content}<form id="application-decision" class="stack">
+    <p class="inline-error" role="alert"></p>
+    <div class="dialog-actions"><button class="button outline" type="button" data-action="close">Cancel</button>
+    <button class="button ${deleting ? 'danger' : 'primary'}" type="submit">${deleting ? 'Delete application' : 'Accept and publish'}</button></div></form>`);
+  const form = $('#application-decision');
+  form.addEventListener('submit',async event => {
+    event.preventDefault();
+    const submit = $('button[type=submit]',form);
+    submit.disabled = true;
+    try {
+      const url = '/admin/provider-applications/' + encodeURIComponent(id);
+      if (deleting) await api(url,'DELETE');
+      else await api(url,'PATCH',{status:'accepted'});
+      if (form.isConnected && dialog.open) dialog.close();
+      await loadAdmin();
+      toast(deleting ? 'Provider application deleted.' : 'Provider accepted and added to the directory.');
+    } catch (error) {
+      if (error.status === 404 && form.isConnected && dialog.open) {
+        dialog.close();
+        await loadAdmin();
+        toast(error.message);
+      } else {
+        $('.inline-error',form).textContent = error.message;
+      }
+    } finally { submit.disabled = false; }
+  });
 }
 
 function renderAdmin() {
@@ -389,16 +702,27 @@ function renderAdmin() {
     filterAdminRequests();
     return;
   }
+  if (section === 'customers') {
+    view.innerHTML = customerSection();
+    return;
+  }
   if (section === 'providers') {
-    view.innerHTML = `<div class="admin-title"><h1>Providers</h1><p class="subtle">Choose which sample listings appear in the service directory.</p></div>
+    const pending = adminData.applications.length;
+    view.innerHTML = `<div class="admin-title admin-title-actions"><div><h1>Providers</h1><p class="subtle">Add providers, review applications and manage directory visibility.</p></div>
+      <div class="provider-admin-actions">
+        <button type="button" class="button primary" data-action="add-provider">${icon('plus')} Add provider</button>
+        <button type="button" class="button outline" data-action="toggle-applications" aria-controls="provider-applications-panel" aria-expanded="${applicationsOpen}">${icon('clipboard')} Provider applications${pending ? ` <span class="count-pill">${pending}</span>` : ''}</button>
+      </div></div>
+      ${providerApplicationsSection()}
       <section class="panel"><div class="panel-top"><h3>Directory listings</h3><span class="status visible">${adminData.providers.length - adminData.hidden.length} visible</span></div>
-      <div class="table-wrap" tabindex="0" aria-label="Scrollable provider listings"><table class="data-table"><thead><tr><th scope="col">Provider</th><th scope="col">Locality</th><th scope="col">Starting at</th><th scope="col">Status</th><th scope="col">Visibility</th></tr></thead>
-      <tbody>${adminData.providers.map(provider => {
+      ${adminData.providers.length ? `<div class="table-wrap" tabindex="0" role="region" aria-label="Provider listings"><table role="table" class="data-table"><thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Provider</th><th role="columnheader" scope="col">Locality</th><th role="columnheader" scope="col">Starting at</th><th role="columnheader" scope="col">Status</th><th role="columnheader" scope="col">Actions</th></tr></thead>
+      <tbody role="rowgroup">${adminData.providers.map(provider => {
         const hidden = adminData.hidden.includes(provider.id);
-        return `<tr><td><strong>${esc(provider.name)}</strong><small>${categoryNames[provider.category]}</small></td><td>${esc(provider.locality)}</td><td>${fmt(provider.price)}</td>
-          <td><span class="status ${hidden ? '' : 'visible'}">${hidden ? 'Hidden' : 'Visible'}</span></td>
-          <td><button type="button" class="button outline" data-action="visibility" data-id="${provider.id}" aria-label="${hidden ? 'Show' : 'Hide'} ${esc(provider.name)}">${hidden ? 'Show' : 'Hide'}</button></td></tr>`;
-      }).join('')}</tbody></table></div></section>`;
+        return `<tr role="row"><td role="cell"><strong>${esc(provider.name)}</strong><small>${categoryNames[provider.category]}</small></td><td role="cell" data-label="Locality">${esc(provider.locality)}</td><td role="cell" data-label="Starting at">${fmt(provider.price)}</td>
+          <td role="cell" data-label="Status"><span class="status ${hidden ? '' : 'visible'}">${hidden ? 'Hidden' : 'Visible'}</span></td>
+          <td role="cell" class="table-actions"><button type="button" class="button outline" data-action="visibility" data-id="${esc(provider.id)}" aria-label="${hidden ? 'Show' : 'Hide'} ${esc(provider.name)}">${hidden ? 'Show' : 'Hide'}</button>
+          <button type="button" class="text-button danger-text" data-action="delete-provider" data-id="${esc(provider.id)}" aria-label="Delete provider ${esc(provider.name)}">Delete</button></td></tr>`;
+      }).join('')}</tbody></table></div>` : empty('No providers listed','Use Add provider or approve an application to add a listing.')}</section>`;
     return;
   }
   const {requests,providers,hidden} = adminData;
@@ -407,19 +731,59 @@ function renderAdmin() {
     ['clipboard',requests.length,'Total requests'],
     ['clock',requests.filter(item => item.status === 'pending').length,'Pending requests'],
     ['check',requests.filter(item => item.status === 'completed').length,'Completed requests'],
+    ['tool',adminData.applications.length,'Pending provider applications'],
   ];
+  if (adminCustomers) metrics.push(
+    ['users',adminCustomers.users.length,'Customer accounts'],
+    ['users',adminCustomers.signedIn,'Currently signed in'],
+    ['clock',adminCustomers.today,'Signed in today (IST)'],
+  );
+  const statusCounts = Object.entries(statusNames).map(([status,label]) => ({label,count:requests.filter(item => item.status === status).length}));
+  const loginCounts = adminCustomers?.days.map(({day,events})=>({label:chartDay.format(new Date(day)),count:events}));
   view.innerHTML = `<section class="admin-banner"><div><p class="eyebrow">ADMIN OVERVIEW</p><h1>Manage local services</h1><p>Review service requests and keep directory listings up to date.</p>
-    <button class="button mint" data-section="requests">${icon('clipboard')} View service requests</button></div></section>
+    <div class="admin-banner-actions"><button class="button mint" data-section="requests">${icon('clipboard')} View service requests</button><button class="button outline" data-action="add-provider">${icon('plus')} Add provider</button></div></div></section>
     <div class="metric-grid">${metrics.map(([symbol,total,label])=>`<article class="metric"><span class="tile-icon">${icon(symbol)}</span><strong>${total}</strong><small>${label}</small></article>`).join('')}</div>
+    <div class="dashboard-panels">${barChart('Requests by status',statusCounts)}${loginCounts ? barChart('Sign-ins over 7 days',loginCounts,'Successful logins and account creations (IST).') : ''}</div>
     <section class="panel"><div class="panel-top"><h3>Recent requests</h3><button type="button" class="text-button" data-section="requests">View all</button></div>${adminTable(requests.slice(0,5))}</section>`;
 }
 
-async function loadAdmin() {
+async function loadAdmin(reportRefresh = false) {
+  const version = ++adminLoadVersion;
+  const refresh = $('[data-action=refresh-admin]');
+  refresh.disabled = true;
+  refresh.setAttribute('aria-busy','true');
   adminFailure = false;
-  renderAdmin();
-  try { adminData = await api('/admin'); }
-  catch { adminFailure = true; }
-  renderAdmin();
+  if (!adminData) renderAdmin();
+  try {
+    const [dashboard,activity] = await Promise.all([
+      api('/admin'),
+      api('/admin/customers').catch(error => {
+        if (error.status === 401) throw error;
+        return null;
+      }),
+    ]);
+    if (version !== adminLoadVersion) return;
+    adminData = dashboard;
+    adminCustomers = activity;
+    renderAdmin();
+    if (reportRefresh) toast(activity ? 'Dashboard refreshed.' : 'Dashboard refreshed. Customer activity is unavailable.');
+  } catch (error) {
+    if (version !== adminLoadVersion) return;
+    if (error.status === 401) {
+      if (dialog.open) dialog.close();
+      adminData = adminCustomers = null;
+      renderAuth('admin');
+      return;
+    }
+    adminFailure = true;
+    if (!adminData) renderAdmin();
+    else toast(error.message);
+  } finally {
+    if (version === adminLoadVersion && refresh.isConnected) {
+      refresh.disabled = false;
+      refresh.removeAttribute('aria-busy');
+    }
+  }
 }
 
 function manageRequest(ref) {
@@ -434,8 +798,8 @@ function manageRequest(ref) {
     ['Received',dateCell(request.created_at)],
   ];
   showDialog('Request for ' + request.name,`<ul class="admin-details">${details.map(([label,value])=>`<li><strong>${label}</strong>${esc(value)}</li>`).join('')}</ul>
-    <p class="dialog-lead">${esc(request.description)}</p><form class="stack" id="status-form">
-    <label>Request status<select name="status">${options(Object.entries(statusNames))}</select></label><div><button class="button primary" type="submit">Save status</button></div>
+    <p class="dialog-lead">${esc(request.description || "No work details provided.")}</p><form class="stack" id="status-form">
+    <label>Request status<select name="status">${options(Object.entries(statusNames))}</select></label><div><button class="button primary" type="submit">Save status</button><button class="button outline danger-text" type="button" data-action="delete-request" data-ref="${esc(ref)}">Delete request</button></div>
     <p class="inline-error" role="alert"></p></form>`);
   const form = $('#status-form');
   form.elements.status.value = request.status;
@@ -469,21 +833,47 @@ async function toggleVisibility(button,id) {
 }
 
 const adminPage = /^\/admin(?:\/|\.html)?$/.test(location.pathname);
+const loginPage = /^\/login(?:\/|\.html)?$/.test(location.pathname);
 const app = $('#app');
-app.append($(adminPage ? '#admin' : '#home').content.cloneNode(true));
-$$('.brand',app).forEach(link => { link.innerHTML = '<img src="/assets/mark.svg" alt="" width="39" height="39"><span>Local Service <span>Finder</span></span>'; });
-setupIcons(app);
-if (adminPage) {
-  document.title = 'Admin Panel | Local Service Finder';
-  loadAdmin();
+
+if (loginPage) {
+  try {
+    const account = await loadCustomer();
+    if (account && visitProviderId()) location.replace(visitPath('/',visitProviderId()));
+    else renderAuth('customer',account === undefined ? 'Customer accounts are available on the local server.' : '');
+  } catch (error) {
+    renderAuth('customer',error.message);
+  }
 } else {
-  startHome();
+  app.append($(adminPage ? '#admin' : '#home').content.cloneNode(true));
+  $$('.brand',app).forEach(link => { link.innerHTML = brandMarkup; });
+  setupIcons(app);
+  if (adminPage) {
+    document.title = 'Admin Panel | Local Service Finder';
+    api('/auth/admin/session').then(({account}) => {
+      const signOut = $('[data-action=admin-signout]');
+      if (signOut && account) signOut.hidden = false;
+    }).catch(() => {});
+    loadAdmin();
+  } else {
+    startHome();
+    loadCustomer().catch(() => {});
+    api('/config').then(config => { testPhone = config.testPhone || ''; }).catch(() => {});
+  }
 }
 
 document.addEventListener('keydown',event => {
-  if (event.key === 'Escape' && !dialog.open) setNav(false,adminPage);
+  if (event.key !== 'Escape' || dialog.open) return;
+  const toggle = $(adminPage ? '.admin-menu' : '.menu-button');
+  if (toggle?.getAttribute('aria-expanded') === 'true') {
+    setNav(false,adminPage);
+    toggle.focus();
+  }
 });
 document.addEventListener('click',async event => {
+  const menu = adminPage ? '#admin-nav, .admin-menu' : '#site-nav, .menu-button';
+  const openMenu = $(adminPage ? '#admin-nav.nav-open' : '#site-nav.nav-open');
+  if (openMenu && !event.target.closest(menu)) setNav(false,adminPage);
   const button = event.target.closest('button');
   if (!button) return;
   const {category,action,id,ref,section:next} = button.dataset;
@@ -503,6 +893,12 @@ document.addEventListener('click',async event => {
   }
   switch (action) {
     case 'menu': setNav(button.getAttribute('aria-expanded') !== 'true'); break;
+    case 'admin-signout':
+      try {
+        await api('/auth/admin/logout','POST',{});
+        location.replace('/admin');
+      } catch (error) { toast(error.message); }
+      break;
     case 'admin-menu': setNav(button.getAttribute('aria-expanded') !== 'true',true); break;
     case 'location': openLocation(); break;
     case 'browse': browse(); break;
@@ -522,7 +918,11 @@ document.addEventListener('click',async event => {
     }
     case 'request': {
       const provider = allProviders.find(item => item.id === id);
-      if (provider) requestForm(provider);
+      if (!provider) break;
+      button.disabled = true;
+      try { await beginVisit(provider); }
+      catch (error) { toast(error.message); }
+      finally { button.disabled = false; }
       break;
     }
     case 'save': {
@@ -538,6 +938,40 @@ document.addEventListener('click',async event => {
       const feedback = $('.local-toast',dialog);
       try { await navigator.clipboard.writeText(ref); feedback.textContent = 'Reference copied.'; }
       catch { feedback.textContent = 'Select the reference number to copy it.'; }
+      break;
+    }
+    case 'refresh-admin': loadAdmin(true); break;
+    case 'become-provider': setNav(false); openProviderForm(true); break;
+    case 'add-provider': openProviderForm(); break;
+    case 'toggle-applications':
+      applicationsOpen = !applicationsOpen;
+      button.setAttribute('aria-expanded',String(applicationsOpen));
+      $('#provider-applications-panel').hidden = !applicationsOpen;
+      break;
+    case 'review-application': reviewProviderApplication(id); break;
+    case 'delete-application': reviewProviderApplication(id,true); break;
+    case 'delete-request': {
+      const request = adminData.requests.find(item => item.ref === ref);
+      if (request) confirmDeletion('requests',ref,{
+        title:'Delete service request?', label:'Delete request', success:'Service request deleted.',
+        detail:`This permanently deletes request ${esc(ref)} for ${esc(request.name)}. Its tracking reference will stop working.`,
+      });
+      break;
+    }
+    case 'delete-customer': {
+      const user = adminCustomers?.users.find(item => item.phone === id);
+      if (user) confirmDeletion('customers',id,{
+        title:'Delete customer account?', label:'Delete account', success:'Customer account deleted.',
+        detail:`This permanently deletes ${esc(user.name)}’s customer account and sign-in history and signs them out. Their service requests stay in the request list.`,
+      });
+      break;
+    }
+    case 'delete-provider': {
+      const provider = adminProvider(id);
+      if (provider) confirmDeletion('providers',id,{
+        title:'Delete provider?', label:'Delete provider', success:'Provider deleted from the directory.',
+        detail:`This permanently removes ${esc(provider.name)} from the directory. Existing service requests stay in the request list.`,
+      });
       break;
     }
     case 'manage': manageRequest(ref); break;

@@ -1,12 +1,12 @@
 import {CATEGORIES, LOCALITIES, PROVIDERS} from './data.js';
-import {inSlot} from './validate.js';
+import {inSlot, validateEnquiry} from './validate.js';
+import {mountBookingSlots, bookingPicker, bookingDetails, contactActions} from './booking.js';
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const esc = (value = '') => String(value).replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const fmt = value => new Intl.NumberFormat('en-IN', {style:'currency',currency:'INR',maximumFractionDigits:0}).format(value);
 const dateFmt = new Intl.DateTimeFormat('en-IN', {dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Kolkata'});
-const istInput = (date = new Date()) => new Date(date.getTime() + 19800000).toISOString().slice(0,16);
 const initials = name => name.split(' ').map(word => word[0]).slice(0,2).join('');
 const icons = {
   pin:'<path d="M20 10c0 5-8 11-8 11S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/>',
@@ -212,7 +212,8 @@ function providerProfile(provider) {
     <div class="detail-row"><span class="rating">${icon('star')} ${provider.rating.toFixed(1)} (${provider.reviews} sample reviews)</span><span>${icon('pin')} ${esc(provider.locality)}</span><span>${icon('clock')} ${provider.experience} years’ experience</span></div>
     <p>${esc(provider.description)}</p><p class="subtle"><strong>Hours (IST)</strong> · ${esc(provider.availability)}<br><strong>Languages</strong> · ${esc(provider.languages.join(', '))}</p>
     <h3 class="detail-heading">Indicative starting prices</h3><ul class="detail-list">${provider.services.map(service => `<li>${esc(service.name)} <strong>${fmt(service.price)}</strong></li>`).join('')}</ul>
-    <div class="dialog-actions"><button class="button primary" data-action="request" data-id="${provider.id}">${icon('calendar')} Try a demo request</button></div>`);
+    <div class="dialog-actions"><button class="button primary" data-action="request" data-id="${provider.id}">${icon('calendar')} Try a demo request</button></div>
+    ${contactActions(provider,'',esc)}`);
 }
 
 const requestKey = 'lsf-pages-demo-requests';
@@ -224,40 +225,45 @@ function demoRequests() {
 }
 
 function requestForm(provider) {
-  const now = new Date();
-  const until = new Date(now.getTime() + 90 * 864e5);
-  showDialog('Try a demo request',`<p class="dialog-lead">Choose a preferred time with ${esc(provider.name)}. The demo saves your selection on this device.</p>
-    <form id="request-form" class="stack">
-      <label>Preferred date and time (IST)<input name="when" type="datetime-local" min="${istInput(now)}" max="${istInput(until)}" required aria-describedby="hours request-error"><small id="hours">${esc(provider.availability)}</small></label>
+  showDialog('Try a demo request',`<p class="dialog-lead">Choose a preferred time with ${esc(provider.name)} and enter test details. This public demo keeps only the reference, provider and time in this browser.</p>
+    <form id="request-form" class="stack" novalidate>
+      ${bookingPicker}
+      ${bookingDetails({locality:locality || provider.locality},esc)}
       <p class="inline-error" id="request-error" role="alert"></p>
       <div><button class="button primary" type="submit">Save demo request</button></div>
     </form>`);
   const form = $('#request-form');
+  const slotError = $('#error-when',form);
+  let selected = '';
+  mountBookingSlots(form, provider.slot, time => { selected = time; slotError.textContent = ''; });
   form.addEventListener('submit', event => {
     event.preventDefault();
-    const field = form.elements.when;
-    const preferred = new Date(field.value + ':00+05:30');
     const error = $('#request-error');
     error.textContent = '';
-    field.removeAttribute('aria-invalid');
-    if (!Number.isFinite(preferred.getTime()) || preferred <= new Date() || preferred > until) {
-      error.textContent = 'Choose a future time within the next 90 days.';
-    } else if (!inSlot(provider.slot, preferred)) {
-      error.textContent = 'Choose a time within this provider’s working hours.';
+    slotError.textContent = '';
+    const values = {...Object.fromEntries(new FormData(form)), providerId:provider.id, when:selected, consent:form.elements.consent.checked};
+    const problems = validateEnquiry(values,PROVIDERS);
+    for (const node of $$('[data-error-for]',form)) {
+      const key = node.dataset.errorFor;
+      node.textContent = problems[key] || '';
+      if (problems[key]) form.elements[key].setAttribute('aria-invalid','true');
+      else form.elements[key].removeAttribute('aria-invalid');
     }
-    if (error.textContent) {
-      field.setAttribute('aria-invalid','true');
-      field.focus();
+    if (Object.keys(problems).length) {
+      slotError.textContent = problems.when || '';
+      const target = $('[aria-invalid=true]',form) || $('[data-booking-times] button',form);
+      target?.focus();
       return;
     }
     const ref = 'DEMO-' + crypto.randomUUID().replaceAll('-','').slice(0,12).toUpperCase();
-    const record = {ref,providerId:provider.id,when:preferred.toISOString()};
+    const record = {ref,providerId:provider.id,when:selected};
     if (!savePreference(requestKey,[...demoRequests(),record])) {
       error.textContent = 'This browser blocked storage. Allow site storage to save and track a demo request.';
       return;
     }
     showDialog('Demo request saved',`<div class="confirmation"><strong id="new-ref">${esc(ref)}</strong><p>Use this reference to find your demo request in this browser.</p></div>
-      <div class="dialog-actions"><button class="button primary" data-action="track" data-ref="${esc(ref)}">Track this request</button><button class="button outline" data-action="copy" data-ref="${esc(ref)}">${icon('copy')} Copy reference</button></div><p class="local-toast" role="status"></p>`);
+      <div class="dialog-actions"><button class="button primary" data-action="track" data-ref="${esc(ref)}">Track this request</button><button class="button outline" data-action="copy" data-ref="${esc(ref)}">${icon('copy')} Copy reference</button></div><p class="local-toast" role="status"></p>
+      ${contactActions(provider,'',esc,{ref,time:dateFmt.format(new Date(selected)) + ' IST'})}`);
   });
 }
 
@@ -306,9 +312,15 @@ else if (location.hash === '#directory') browse();
 else if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView();
 
 document.addEventListener('keydown',event => {
-  if (event.key === 'Escape' && !dialog.open) setNav(false);
+  if (event.key !== 'Escape' || dialog.open) return;
+  const toggle = $('.menu-button');
+  if (toggle.getAttribute('aria-expanded') === 'true') {
+    setNav(false);
+    toggle.focus();
+  }
 });
 document.addEventListener('click',async event => {
+  if ($('#site-nav.nav-open') && !event.target.closest('#site-nav, .menu-button')) setNav(false);
   const button = event.target.closest('button');
   if (!button) return;
   const {category,action,id,ref} = button.dataset;
