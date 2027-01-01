@@ -2,9 +2,14 @@
   "version": 2,
   "buildCommand": "npm run build",
   "functions": {
-    "api/index.js": { "runtime": "nodejs24.x", "maxDuration": 30 }
+    "api/index.js": {
+      "maxDuration": 30
+    }
   },
   "rewrites": [
-    { "source": "/(.*)", "destination": "/api/index" }
+    {
+      "source": "/(.*)",
+      "destination": "/api/index"
+    }
   ]
 }
