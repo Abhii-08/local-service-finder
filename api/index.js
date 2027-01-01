@@ -89,7 +89,7 @@ async function auth(request) {
   if (path==='/api/admin' || path.startsWith('/api/admin/')) {
     if (!(await active(request,'admin'))) return response({error:'Sign in as administrator to continue.'},401);
     if (path==='/api/admin/customers' && method==='GET') return response(await customerActivity());
-    const match=/^\/api\/admin\/customers\/([6-9]\\d{9})$/.exec(path);
+    const match=/^\/api\/admin\/customers\/([6-9]\d{9})$/.exec(path);
     if (match && method==='DELETE') {
       if (!sameOrigin(request)) return response({error:'This request must come from this site.'},403);
       const deleted=await db.prepare('DELETE FROM accounts WHERE phone=?').bind(match[1]).run();
@@ -124,11 +124,11 @@ async function auth(request) {
     return startSession(request,role,{name:'Abhishek'});
   }
   const phone=String(data.phone||'').replace(/\D/g,'').slice(-10);
-  if(!/^[6-9]\\d{9}$/.test(phone)) return response({error:'Enter a valid 10-digit Indian mobile number.'},422);
+  if(!/^[6-9]\d{9}$/.test(phone)) return response({error:'Enter a valid 10-digit Indian mobile number.'},422);
   const user=await db.prepare('SELECT name,salt,hash FROM accounts WHERE phone=?').bind(phone).first();
   if(action==='register') {
-    const name=String(data.name||'').trim().replace(/\\s+/g,' ');
-    if(!/^[\\p{L}\\p{M} .'-]{2,60}$/u.test(name)||data.password.length<8) return response({error:'Enter your full name and a password of at least 8 characters.'},422);
+    const name=String(data.name||'').trim().replace(/\s+/g,' ');
+    if(!/^[\p{L}\p{M} .'-]{2,60}$/u.test(name)||data.password.length<8) return response({error:'Enter your full name and a password of at least 8 characters.'},422);
     if(user) return response({error:'An account already uses this number. Sign in instead.'},409);
     const salt=randomBytes(16).toString('hex'), pass=scryptSync(data.password,salt,64).toString('hex');
     try {await db.prepare('INSERT INTO accounts(phone,name,salt,hash) VALUES(?,?,?,?)').bind(phone,name,salt,pass).run();}
